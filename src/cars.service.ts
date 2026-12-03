@@ -1,6 +1,7 @@
 // inventory-svc/src/cars.service.ts
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -22,6 +23,21 @@ export type ListQuery = {
   pageSize: number;
 };
 
+export type CreateCarInput = {
+  vin: string;
+  make: string;
+  model: string;
+  year: number;
+  priceCents: number;
+  mileage: number;
+  color?: string;
+  condition?: string;
+  description?: string;
+  status?: 'AVAILABLE' | 'RESERVED' | 'SOLD';
+};
+
+export type UpdateCarInput = Partial<Omit<CreateCarInput, 'vin'>>;
+
 type AddCarImageInput = {
   s3KeyOriginal?: string;
   key?: string;
@@ -41,6 +57,56 @@ export class CarsService {
     if (!base) return undefined;
 
     return `${base}/${key}`;
+  }
+
+  async create(input: CreateCarInput) {
+    try {
+      return await this.prisma.car.create({ data: input });
+    } catch (e) {
+      // P2002 is Prisma's unique-constraint violation. A duplicate VIN is a
+      // client error, not a server one; without this it surfaces as a 500.
+      if (
+        e instanceof Prisma.PrismaClientKnownRequestError &&
+        e.code === 'P2002'
+      ) {
+        throw new ConflictException(`A car with VIN ${input.vin} already exists`);
+      }
+      throw e;
+    }
+  }
+
+  async update(id: string, input: UpdateCarInput) {
+    try {
+      return await this.prisma.car.update({ where: { id }, data: input });
+    } catch (e) {
+      // P2025 means the row was not found.
+      if (
+        e instanceof Prisma.PrismaClientKnownRequestError &&
+        e.code === 'P2025'
+      ) {
+        throw new NotFoundException('Car not found');
+      }
+      throw e;
+    }
+  }
+
+  async remove(id: string) {
+    try {
+      // Images cascade via the Prisma schema relation. The S3 objects are NOT
+      // deleted here — orphaned objects are cheap, and a delete that also
+      // destroys images is unrecoverable if it was a mistake. A lifecycle rule
+      // or a reconciliation job is the right place for that cleanup.
+      await this.prisma.car.delete({ where: { id } });
+      return { deleted: true, id };
+    } catch (e) {
+      if (
+        e instanceof Prisma.PrismaClientKnownRequestError &&
+        e.code === 'P2025'
+      ) {
+        throw new NotFoundException('Car not found');
+      }
+      throw e;
+    }
   }
 
   private normalizeImage(image: {

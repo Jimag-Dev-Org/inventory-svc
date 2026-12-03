@@ -4,6 +4,8 @@
 *.pem
 *.key
 .aws/
+scripts/demo-assets/*
+!scripts/demo-assets/.gitkeep
 
 # node/OS
 node_modules/
