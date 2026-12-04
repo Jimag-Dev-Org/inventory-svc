@@ -1,13 +1,19 @@
 {
   "compilerOptions": {
-    "module": "es2022",
-    "target": "es2022",
-    "moduleResolution": "node",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "target": "es2023",
+    "lib": ["es2023"],
+    "types": ["node"],
     "experimentalDecorators": true,
     "emitDecoratorMetadata": true,
     "strict": true,
+    "noImplicitOverride": true,
+    "skipLibCheck": true,
     "sourceMap": true,
+    "rootDir": "src",
     "outDir": "dist"
   },
-  "include": ["src/**/*"]
+  "include": ["src/**/*"],
+  "exclude": ["src/**/*.spec.ts"]
 }

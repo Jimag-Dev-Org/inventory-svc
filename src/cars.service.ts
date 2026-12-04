@@ -1,12 +1,12 @@
 // inventory-svc/src/cars.service.ts
 import {
-  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from './prisma.service.js';
-import { Prisma } from '@prisma/client';
+import { Prisma } from './generated/prisma/client.js';
+import { imageUrl } from './images.service.js';
 
 type SortKey = 'newest' | 'price_asc' | 'price_desc' | 'mileage_asc';
 
@@ -38,26 +38,9 @@ export type CreateCarInput = {
 
 export type UpdateCarInput = Partial<Omit<CreateCarInput, 'vin'>>;
 
-type AddCarImageInput = {
-  s3KeyOriginal?: string;
-  key?: string;
-  s3Key?: string;
-  altText?: string;
-  order?: number;
-};
-
 @Injectable()
 export class CarsService {
   constructor(private prisma: PrismaService) {}
-
-  private imageUrl(key?: string | null) {
-    if (!key) return undefined;
-
-    const base = process.env.PUBLIC_IMAGE_BASE?.replace(/\/$/, '');
-    if (!base) return undefined;
-
-    return `${base}/${key}`;
-  }
 
   async create(input: CreateCarInput) {
     try {
@@ -115,7 +98,7 @@ export class CarsService {
     altText: string | null;
     order: number;
   }) {
-    const url = this.imageUrl(image.s3KeyOriginal);
+    const url = imageUrl(image.s3KeyOriginal);
 
     return {
       ...image,
@@ -265,42 +248,5 @@ export class CarsService {
     });
 
     return images.map((image) => this.normalizeImage(image));
-  }
-
-  async addImage(carId: string, input: AddCarImageInput) {
-    const car = await this.prisma.car.findUnique({
-      where: { id: carId },
-      select: { id: true },
-    });
-
-    if (!car) {
-      throw new NotFoundException('Car not found');
-    }
-
-    const s3KeyOriginal =
-      input.s3KeyOriginal?.trim() ||
-      input.key?.trim() ||
-      input.s3Key?.trim();
-
-    if (!s3KeyOriginal) {
-      throw new BadRequestException('s3KeyOriginal is required');
-    }
-
-    const image = await this.prisma.carImage.create({
-      data: {
-        carId,
-        s3KeyOriginal,
-        altText: input.altText,
-        order: input.order ?? 0,
-      },
-      select: {
-        id: true,
-        s3KeyOriginal: true,
-        altText: true,
-        order: true,
-      },
-    });
-
-    return this.normalizeImage(image);
   }
 }

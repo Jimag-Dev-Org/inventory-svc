@@ -25,7 +25,7 @@ export class HealthController {
           database: 'ok',
         },
       };
-    } catch (err) {
+    } catch {
       // 503 = Service Unavailable, which is what K8s expects
       throw new HttpException(
         {

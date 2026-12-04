@@ -27,6 +27,8 @@ export class HttpLoggingInterceptor implements NestInterceptor {
       method,
       route,
       path,
+      // Set by the ALB; lets one request be followed across services.
+      traceId: req.headers?.['x-amzn-trace-id'],
     };
 
     return next.handle().pipe(
@@ -44,12 +46,11 @@ export class HttpLoggingInterceptor implements NestInterceptor {
           };
 
           // One JSON log line per request
-          // eslint-disable-next-line no-console
           console.log(JSON.stringify(logRecord));
         },
         error: (err: any) => {
           const durationMs = Date.now() - now;
-          const statusCode = res.statusCode ?? err?.status ?? 500;
+          const statusCode = err?.status ?? 500;
 
           const errorLog = {
             ...baseLog,
@@ -59,10 +60,10 @@ export class HttpLoggingInterceptor implements NestInterceptor {
             durationMs,
             errorName: err?.name,
             errorMessage: err?.message,
-            stack: err?.stack,
+            // Stack traces only for server faults; a 4xx is the caller's mistake.
+            stack: statusCode >= 500 ? err?.stack : undefined,
           };
 
-          // eslint-disable-next-line no-console
           console.error(JSON.stringify(errorLog));
         },
       }),

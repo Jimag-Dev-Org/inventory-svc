@@ -1,82 +1,66 @@
 import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  HttpCode,
-  Param,
-  Patch,
-  Post,
-  Query,
-  NotFoundException,
+  Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, Patch, Post, Query, UseGuards,
 } from '@nestjs/common';
 import { CarsService } from './cars.service.js';
+import { ImagesService } from './images.service.js';
 import { ListCarsQuery } from './dto/query.dto.js';
 import { CreateCarDto, UpdateCarDto } from './dto/car.dto.js';
-
-type AddCarImageBody = {
-  // Preferred field going forward because it matches the Prisma model
-  s3KeyOriginal?: string;
-
-  // Backward-compatible aliases so older UI/admin code still works
-  key?: string;
-  s3Key?: string;
-
-  altText?: string;
-  order?: number;
-};
+import { AddImageDto, PresignImageDto } from './dto/image.dto.js';
+import { WritesEnabledGuard } from './writes-enabled.guard.js';
 
 @Controller('cars')
 export class CarsController {
-  constructor(private readonly cars: CarsService) {}
+  constructor(
+    private readonly cars: CarsService,
+    private readonly images: ImagesService,
+  ) {}
 
   @Get()
-  async list(@Query() q: ListCarsQuery) {
-    return this.cars.list(q as any);
+  list(@Query() q: ListCarsQuery) {
+    return this.cars.list(q);
   }
 
   @Get(':id')
   async byId(@Param('id') id: string) {
     const car = await this.cars.get(id);
-
-    if (!car) {
-      throw new NotFoundException('Car not found');
-    }
-
+    if (!car) throw new NotFoundException('Car not found');
     return car;
   }
 
-  // Creating a listing. Without this there is no way to add a car other than the
-  // seed script, which is dev-only because it truncates the table first.
+  @Get(':id/images')
+  listImages(@Param('id') id: string) {
+    return this.cars.listImages(id);
+  }
+
   @Post()
   @HttpCode(201)
-  async create(@Body() body: CreateCarDto) {
+  @UseGuards(WritesEnabledGuard)
+  create(@Body() body: CreateCarDto) {
     return this.cars.create(body);
   }
 
-  // PATCH rather than PUT: callers send the fields they are changing, not the
-  // whole record. A PUT that silently blanks omitted fields is a common way to
-  // lose data through an admin form.
+  // PATCH, not PUT: a PUT that blanks omitted fields loses data via a form.
   @Patch(':id')
-  async update(@Param('id') id: string, @Body() body: UpdateCarDto) {
+  @UseGuards(WritesEnabledGuard)
+  update(@Param('id') id: string, @Body() body: UpdateCarDto) {
     return this.cars.update(id, body);
   }
 
   @Delete(':id')
-  async remove(@Param('id') id: string) {
+  @UseGuards(WritesEnabledGuard)
+  remove(@Param('id') id: string) {
     return this.cars.remove(id);
   }
 
-  @Get(':id/images')
-  async images(@Param('id') id: string) {
-    return this.cars.listImages(id);
+  @Post(':id/images/presign')
+  @UseGuards(WritesEnabledGuard)
+  presign(@Param('id') id: string, @Body() body: PresignImageDto) {
+    return this.images.presign(id, body.contentType);
   }
 
   @Post(':id/images')
-  async addImage(
-    @Param('id') id: string,
-    @Body() body: AddCarImageBody,
-  ) {
-    return this.cars.addImage(id, body);
+  @UseGuards(WritesEnabledGuard)
+  addImage(@Param('id') id: string, @Body() body: AddImageDto) {
+    return this.images.register(id, body.key, body.altText, body.order);
   }
 }

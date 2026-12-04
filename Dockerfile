@@ -1,42 +1,62 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1.7
 
-FROM node:20-alpine AS deps
+# Pinned by digest so a rebuild of the same commit gets the same base. Renovate
+# bumps the digest through a PR, which is where base-image changes get reviewed.
+ARG NODE_IMAGE=node:24-alpine@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
+
+FROM ${NODE_IMAGE} AS build
 WORKDIR /app
-COPY package*.json ./
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+COPY tsconfig.json nest-cli.json prisma.config.ts ./
 COPY prisma ./prisma
-RUN npm ci
-
-FROM node:20-alpine AS build
-WORKDIR /app
-COPY --from=deps /app/node_modules ./node_modules
-COPY . .
+COPY src ./src
 RUN npx prisma generate && npm run build
 
-# Production dependencies only. The build stage above needs the Nest CLI,
-# TypeScript and tsx; the runtime does not, and shipping them was most of the
-# image size and most of the CVE surface.
-#
-# prisma (the CLI) IS a runtime dependency here, because the migration hook runs
-# `prisma migrate deploy` inside this image on every sync.
-FROM node:20-alpine AS prod-deps
+# Schema migrations, as a separate image. The Prisma CLI and its engines are
+# ~200MB the app never uses, so they live only here. Built from the same commit
+# and tagged with the same version as the app image.
+FROM ${NODE_IMAGE} AS migrate
 WORKDIR /app
-COPY package*.json ./
+COPY package.json package-lock.json prisma.config.ts ./
 COPY prisma ./prisma
-RUN npm ci --omit=dev && npx prisma generate
+RUN --mount=type=cache,target=/root/.npm npm ci \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
+USER 1000:1000
+CMD ["node", "node_modules/prisma/build/index.js", "migrate", "deploy"]
 
-FROM node:20-alpine AS runtime
+FROM ${NODE_IMAGE} AS prod-deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev
+
+FROM ${NODE_IMAGE} AS runtime
+ARG APP_VERSION=dev
+ARG GIT_SHA=unknown
+LABEL org.opencontainers.image.title="inventory-svc" \
+      org.opencontainers.image.source="https://github.com/Jimag-Dev-Org/inventory-svc" \
+      org.opencontainers.image.version="${APP_VERSION}" \
+      org.opencontainers.image.revision="${GIT_SHA}"
+
+# Patch the OS layer, then remove the package managers: nothing at runtime
+# installs packages, and npm is a large share of the image's CVE findings.
+RUN apk upgrade --no-cache \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+           /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
+
 WORKDIR /app
 ENV NODE_ENV=production \
-    PORT=3001
+    PORT=3001 \
+    APP_VERSION=${APP_VERSION}
 
-# node:20-alpine already provides a `node` user at uid 1000, matching the pod's
-# runAsUser. Creating another would shadow it.
-COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
-COPY --from=build     --chown=node:node /app/dist ./dist
-COPY --from=build     --chown=node:node /app/package.json ./package.json
-COPY               --chown=node:node prisma ./prisma
+# Owned by root, so the process cannot rewrite its own code even if
+# compromised. The pod also mounts the root filesystem read-only.
+COPY --from=prod-deps /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+COPY package.json ./
 
-USER node
+# Numeric, so the kubelet can verify runAsNonRoot without resolving a name.
+USER 1000:1000
 EXPOSE 3001
-
 CMD ["node", "dist/main.js"]
