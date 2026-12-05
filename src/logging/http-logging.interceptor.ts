@@ -54,7 +54,8 @@ export class HttpLoggingInterceptor implements NestInterceptor {
 
           const errorLog = {
             ...baseLog,
-            level: 'error',
+            // 4xx is the caller's problem; only 5xx should page anyone.
+            level: statusCode >= 500 ? 'error' : 'warn',
             message: 'HTTP request failed',
             statusCode,
             durationMs,
@@ -64,7 +65,7 @@ export class HttpLoggingInterceptor implements NestInterceptor {
             stack: statusCode >= 500 ? err?.stack : undefined,
           };
 
-          console.error(JSON.stringify(errorLog));
+          (statusCode >= 500 ? console.error : console.warn)(JSON.stringify(errorLog));
         },
       }),
     );

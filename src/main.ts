@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
+import { ConsoleLogger, ValidationPipe } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
@@ -13,7 +13,8 @@ import { register } from './metrics.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
-    bodyParser: true,
+    // JSON in prod so Fluent Bit parses every line, Nest's own included.
+    logger: new ConsoleLogger({ json: process.env.NODE_ENV === 'production' }),
   });
 
   // One hop: the ALB. Lets req.ip and req.protocol reflect the client.

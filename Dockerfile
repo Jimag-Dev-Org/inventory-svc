@@ -20,15 +20,27 @@ FROM ${NODE_IMAGE} AS migrate
 WORKDIR /app
 COPY package.json package-lock.json prisma.config.ts ./
 COPY prisma ./prisma
-RUN --mount=type=cache,target=/root/.npm npm ci \
- && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
+# --omit=dev still installs the CLI: it is devOptional in the lockfile (an
+# optional peer of @prisma/client), so only build and test tooling is dropped.
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev \
+ && apk upgrade --no-cache \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+           /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 USER 1000:1000
 CMD ["node", "node_modules/prisma/build/index.js", "migrate", "deploy"]
 
 FROM ${NODE_IMAGE} AS prod-deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev
+# --omit=optional too: @prisma/client lists prisma and typescript as optional
+# peers, so the lockfile marks them devOptional and --omit=dev alone keeps
+# them. That was ~300MB of CLI, Studio and embedded Postgres the app never loads.
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --omit=optional \
+ && find node_modules/@prisma/client/runtime -name 'query_compiler_*' \
+      ! -name '*postgresql*' -delete
+# Prisma ships a query compiler per database (~60MB); this app only talks to
+# PostgreSQL. The local container test fails if the client needs another one.
 
 FROM ${NODE_IMAGE} AS runtime
 ARG APP_VERSION=dev
