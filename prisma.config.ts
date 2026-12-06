@@ -7,7 +7,6 @@ export default defineConfig({
   schema: 'prisma/schema.prisma',
   migrations: {
     path: 'prisma/migrations',
-    seed: 'tsx prisma/seed.ts',
   },
   // Not env(): that throws when unset, and `prisma generate` at image build
   // time has no database. `migrate deploy` still fails clearly without it.
