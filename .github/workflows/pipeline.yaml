@@ -5,8 +5,10 @@ name: pipeline
 # same digest and opens a prod PR. Nothing is ever rebuilt for prod.
 #
 # Repository settings this needs (Settings -> Secrets and variables -> Actions):
-#   vars.AWS_REGION, vars.AWS_ACCOUNT_ID, vars.ECR_PUSH_ROLE_ARN
+#   secrets.ECR_PUSH_ROLE_ARN       role assumed via OIDC; no AWS keys anywhere
 #   vars.GITOPS_APP_ID, secrets.GITOPS_APP_PRIVATE_KEY  (GitHub App, see README)
+# The registry address comes from the ECR login after OIDC, so the account ID
+# is never stored as a setting.
 
 on:
   pull_request:
@@ -23,7 +25,7 @@ permissions:
 
 env:
   APP: inventory-svc
-  REGISTRY: ${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com
+  AWS_REGION: us-east-1
   # ECR repos are named jimag-<image>; the push role is scoped to jimag-*.
   REPO_PREFIX: jimag-
   # Scanner runs as a digest-pinned container, not a third-party Action.
@@ -68,6 +70,7 @@ jobs:
       contents: read
       id-token: write   # OIDC: AWS credentials and keyless signing
     outputs:
+      registry: ${{ steps.ecr.outputs.registry }}
       app_digest: ${{ steps.push.outputs.app_digest }}
       migrate_digest: ${{ steps.push.outputs.migrate_digest }}
     steps:
@@ -99,9 +102,10 @@ jobs:
       - if: github.event_name == 'push'
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
-          role-to-assume: ${{ vars.ECR_PUSH_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-      - if: github.event_name == 'push'
+          role-to-assume: ${{ secrets.ECR_PUSH_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: ecr
+        if: github.event_name == 'push'
         uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
 
       # Push the exact images that were scanned. The tag is the commit, so
@@ -109,6 +113,8 @@ jobs:
       - name: Push
         id: push
         if: github.event_name == 'push'
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
         run: |
           for name in $APP $APP-migrate; do
             ref="$REGISTRY/$REPO_PREFIX$name:sha-$GITHUB_SHA"
@@ -132,6 +138,7 @@ jobs:
       - name: Sign and attach SBOM
         if: github.event_name == 'push'
         env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
           APP_DIGEST: ${{ steps.push.outputs.app_digest }}
           MIGRATE_DIGEST: ${{ steps.push.outputs.migrate_digest }}
         run: |
@@ -166,6 +173,7 @@ jobs:
       - name: Point dev at the new digests
         working-directory: gitops/apps/inventory-svc/overlays/dev
         env:
+          REGISTRY: ${{ needs.image.outputs.registry }}
           APP_DIGEST: ${{ needs.image.outputs.app_digest }}
           MIGRATE_DIGEST: ${{ needs.image.outputs.migrate_digest }}
         run: |
@@ -209,8 +217,8 @@ jobs:
       - if: steps.rp.outputs.release_created
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
-          role-to-assume: ${{ vars.ECR_PUSH_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ secrets.ECR_PUSH_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
 
       # Adds the version tag to the existing manifest: same digest, no rebuild.
       - name: Tag the tested images with the version
@@ -242,6 +250,7 @@ jobs:
         if: steps.rp.outputs.release_created
         working-directory: gitops/apps/inventory-svc/overlays/prod
         env:
+          REGISTRY: ${{ needs.image.outputs.registry }}
           APP_DIGEST: ${{ needs.image.outputs.app_digest }}
           MIGRATE_DIGEST: ${{ needs.image.outputs.migrate_digest }}
         run: |

@@ -48,7 +48,7 @@ Trunk-based. `main` is the only long-lived branch; PR titles must be conventiona
 
 Rollback is reverting the prod GitOps PR. The old image is still in ECR, and tags are immutable.
 
-Repo settings needed: variables `AWS_REGION`, `AWS_ACCOUNT_ID`, `ECR_PUSH_ROLE_ARN`, `GITOPS_APP_ID`; secret `GITOPS_APP_PRIVATE_KEY`.
+Repo settings needed: secrets `ECR_PUSH_ROLE_ARN` and `GITOPS_APP_PRIVATE_KEY`, variable `GITOPS_APP_ID`. No AWS keys: CI assumes the role through GitHub OIDC, and the registry address comes from the ECR login, so the account ID isn't stored anywhere.
 The GitOps writes use a GitHub App rather than a personal token, so access is scoped to one repo, short-lived, and not tied to a person.
 
 More: [SLOs](doc/slo-inventory-svc.md), [logging](doc/logging-inventory-svc.md), [runbook](doc/runbook-inventory-svc.md).
