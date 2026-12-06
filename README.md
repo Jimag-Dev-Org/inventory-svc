@@ -1,71 +1,54 @@
 # inventory-svc (Jimag Autos Marketplace)
 
-Backend service for Jimag Autos Marketplace. Exposes a REST API for managing car inventory and images.
+REST API for car listings and their photos. NestJS 12 on Node 24, PostgreSQL via Prisma 7, photos in S3 behind CloudFront.
 
-- Stack: **NestJS**, **TypeScript**, **PostgreSQL** (Prisma), **Redis**, **S3**-compatible storage
-- Observability: **Prometheus** `/metrics`, structured logs
-- Health: `/api/healthz` (liveness), `/api/readyz` (readiness)
+## API
 
----
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/cars` | Filter, sort, paginate (`pageSize` max 100) |
+| GET | `/api/cars/:id` | Includes images with CDN URLs |
+| POST/PATCH/DELETE | `/api/cars[/:id]` | **403 unless `WRITES_ENABLED=true`** |
+| POST | `/api/cars/:id/images/presign` | Presigned POST: JPEG/PNG/WebP/AVIF, 10MB max |
+| POST | `/api/cars/:id/images` | Registers an uploaded key (must be under `cars/<id>/` and exist in S3) |
+| GET | `/api/healthz`, `/api/readyz` | Liveness, readiness (checks the DB) |
+| GET | `/metrics` | Prometheus. Outside `/api`, so the Ingress never exposes it |
 
-## 1. Responsibilities
+Writes stay off in prod until v0.2.0 adds Cognito sign-in and listing ownership.
 
-- Store and retrieve car listings (make, model, year, price, mileage, etc.).
-- Manage image metadata for cars (image URLs, ordering, etc.).
-- Generate presigned upload URLs for S3 so the frontend can upload images directly.
-- Expose metrics and health endpoints for Kubernetes and Prometheus.
+## Configuration
 
-This service does **not** handle authentication directly; JWT verification is delegated to an auth layer (e.g. Cognito) and enforced via NestJS guards.
+All runtime env, nothing baked into the image. Required: `DATABASE_URL`.
+Optional: `S3_BUCKET`, `PUBLIC_IMAGE_BASE` (the CloudFront URL), `CORS_ORIGINS`,
+`WRITES_ENABLED`, `SWAGGER_ENABLED` (dev only, serves `/api/docs`), `S3_ENDPOINT` (LocalStack).
 
----
+## Running locally
 
-## 2. API Overview
+```bash
+nvm use            # Node 24, from .nvmrc
+npm ci && npx prisma generate
+npm test           # Vitest, API contract with the DB stubbed
+npm run build && npm run start:dev
+```
 
-Base path: `/api`
+## Images
 
-| Method | Path                    | Description                                      | Notes                         |
-| ------ | ----------------------- | ------------------------------------------------ | ----------------------------- |
-| GET    | `/api/cars`             | List cars with filtering, sorting, pagination    | Used by homepage/search list  |
-| GET    | `/api/cars/:id`         | Get details of a single car                      | Used by car detail page       |
-| POST   | `/api/uploads/presign`  | Get presigned S3 URL for image upload            | Called by admin upload UI     |
-| POST   | `/api/cars/:id/images`  | Attach image metadata to a car                   | Called after S3 upload        |
-| GET    | `/api/cars/:id/images`  | Get image metadata for a car                     | Used to render image gallery  |
-| GET    | `/api/healthz`          | Liveness probe (is the app process up?)          | For Kubernetes livenessProbe  |
-| GET    | `/api/readyz`           | Readiness probe (DB/Redis/etc. connectivity)     | For Kubernetes readinessProbe |
-| GET    | `/metrics`              | Prometheus metrics                               | Scraped by Prometheus         |
+One Dockerfile, two targets from the same commit:
 
-For full details, see Swagger docs at: `/api/docs` (when the service is running).
+- `runtime`: the API. ~263MB, uid 1000, root-owned code, no npm.
+- `migrate`: `prisma migrate deploy`, run by a PreSync Job. The Prisma CLI lives only here.
 
----
+## Pipeline
 
-## 3. Configuration & Environment Variables
+Trunk-based. `main` is the only long-lived branch; PR titles must be conventional commits.
 
-### 3.1. `.env` / `.env.example`
+1. **PR:** lint, typecheck, tests, `npm audit`, build both images, Trivy (blocks on fixable HIGH/CRITICAL).
+2. **Merge to main:** same checks, then push `sha-<commit>` to ECR, cosign-sign, attach a CycloneDX SBOM, and auto-merge a GitOps PR that points dev at the new digest.
+3. **Release:** release-please keeps a Release PR open. Merging it tags `vX.Y.Z`, adds that tag to the *same* image, and opens a prod GitOps PR. Approving that PR is the production change.
 
-Configuration is managed via environment variables.
+Rollback is reverting the prod GitOps PR. The old image is still in ECR, and tags are immutable.
 
-- **Do not** commit your real `.env` file.
-- This repo should contain a **`.env.example`** file that lists all required variables with placeholder values.
+Repo settings needed: variables `AWS_REGION`, `AWS_ACCOUNT_ID`, `ECR_PUSH_ROLE_ARN`, `GITOPS_APP_ID`; secret `GITOPS_APP_PRIVATE_KEY`.
+The GitOps writes use a GitHub App rather than a personal token, so access is scoped to one repo, short-lived, and not tied to a person.
 
-Example `./.env.example`:
-
-```env
-# Database (PostgreSQL)
-DATABASE_URL=postgresql://<DB_USER>:<DB_PASSWORD>@<DB_HOST>:5432/<DB_NAME>
-
-# Redis
-REDIS_URL=redis://<REDIS_HOST>:6379
-
-# S3-compatible storage (LocalStack in dev, S3 in prod)
-S3_ENDPOINT=http://localhost:4566
-S3_BUCKET=jimag-autos-images
-S3_REGION=us-east-1
-
-# Auth (if/when Cognito or another IdP is added)
-JWT_AUDIENCE=<JWT_AUDIENCE>
-JWT_ISSUER=<JWT_ISSUER>
-
-
-- Swagger: http://localhost:3001/api/docs
-- Metrics: http://localhost:3001/metrics
-- Health:  http://localhost:3001/healthz
+More: [SLOs](doc/slo-inventory-svc.md), [logging](doc/logging-inventory-svc.md), [runbook](doc/runbook-inventory-svc.md).
