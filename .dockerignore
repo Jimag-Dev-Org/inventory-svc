@@ -1,0 +1,11 @@
+# Allowlist: only what the build needs reaches the daemon.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!nest-cli.json
+!prisma.config.ts
+!prisma/
+!src/
+src/generated/
+src/**/*.spec.ts
